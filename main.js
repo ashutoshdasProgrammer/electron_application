@@ -1,161 +1,184 @@
-const { app, BrowserWindow, globalShortcut, Tray, Menu } = require('electron');
-// const { PythonShell } = require('python-shell');
-const { spawn } = require('child_process');
-const path = require('path');
-const { stdout } = require('process');
+
+require("dotenv").config();
+const { app, BrowserWindow, globalShortcut, Tray, Menu, clipboard } = require("electron");
+const { spawn } = require("child_process");
+const path = require("path");
+
+const { sendToAI } = require("./ai/router");
 
 let win;
 let trayIcon;
 
-let captureProcess;
-let transcribeProcess;
+let stdoutBuffer = "";
+let currentSentence = "";
+let silenceTimer = null;
+let pythonProcess = null;
 
-// const pyshell = new PythonShell("audio_detection.py");
+let isProcessingAI = false;
+
+const silenceDelay = 2000;
+
+// ------------------------------
+// WINDOW
+// ------------------------------
 const createWindow = () => {
     win = new BrowserWindow({
         width: 800,
         height: 600,
         webPreferences: {
-            nodeIntegration: true, // webpage can access node
-            contextIsolation: false // two worlds can modify each other
+            nodeIntegration: true,
+            contextIsolation: false
         }
     });
-    win.loadFile('./index.html')
+
+    win.loadFile("./index.html");
 };
 
+// ------------------------------
+// TRAY MENU
+// ------------------------------
 const createTrayMenu = () => {
-    console.log(__dirname)
-    trayIcon = new Tray(path.join(__dirname, './public/icon.png'));
+    trayIcon = new Tray(path.join(__dirname, "./public/icon.png"));
+
     const trayContext = Menu.buildFromTemplate([
         {
             label: "Show Control Panel",
-            click: () => {
-                if (win) win.show();
-            }
+            click: () => win?.show()
         },
-
         {
             label: "Hide Control Panel",
-            click: () => {
-                if (win) win.hide();
-            }
+            click: () => win?.hide()
         },
-
         { type: "separator" },
-
         {
-            label: "Terminate app completely",
+            label: "Quit",
             click: () => {
-                app.isQuitting = true,
-                    app.quit();
+                app.isQuitting = true;
+                app.quit();
             }
         }
     ]);
 
     trayIcon.setContextMenu(trayContext);
 
-    trayIcon.on('double-click', () => {
-        if (win && win.isVisible()) {
-            win.hide();
-        } else {
-            win.show();
+    trayIcon.on("double-click", () => {
+        if (win) {
+            win.isVisible() ? win.hide() : win.show();
         }
-    })
-}
+    });
+};
 
-/**
- * - copy the text from the clipboard
- * - ask ai about the answer
- * - return the answer
- */
+// ------------------------------
+// CLIPBOARD
+// ------------------------------
 function sendClipBoardToGemini() {
     const copiedText = clipboard.readText();
-    console.log('will work on it later');
+
+    sendToAI(copiedText, (chunk) => {
+        process.stdout.write(chunk);
+    });
 }
 
+// ------------------------------
+// PYTHON PIPELINE
+// ------------------------------
 function startPythonProcesses() {
-    let stdoutBuffer = "";
-    const pythonFile = path.join(
-        __dirname,
-        "python_files",
-        "audio_capture.py"
-    );
-    pythonProcess = spawn('python', [ pythonFile ]);
 
-    pythonProcess.stdout.on("data", (data)=>{
+    const pythonFile = path.join(__dirname, "python_files", "audio_capture.py");
+    pythonProcess = spawn("python", [pythonFile]);
+
+    pythonProcess.stdout.on("data", (data) => {
+
         stdoutBuffer += data.toString();
-        let lines = stdoutBuffer.split("\n");
-        stdoutBuffer = lines.pop(); // Keep the last incomplete line in the buffer
 
-        lines.forEach((line) =>{
-            line = line.trim();
-            if(!line) return;
-            // send to ai here
-            console.log("ashutosh it is working", line)
-        });
-    })
+        const lines = stdoutBuffer.split("\n");
+        stdoutBuffer = lines.pop();
 
-    // any python error comes here
+        for (const line of lines) {
+
+            const clean = line.trim();
+            if (!clean) continue;
+
+            currentSentence += " " + clean;
+
+            if (silenceTimer) clearTimeout(silenceTimer);
+
+            silenceTimer = setTimeout(async () => {
+
+                if (isProcessingAI) return;
+
+                const textToSend = currentSentence.trim();
+                if (!textToSend) return;
+
+                isProcessingAI = true;
+
+                currentSentence = "";
+
+                try {
+                    const answer = await sendToAI(textToSend, (chunk) => {
+                        process.stdout.write(chunk);
+                    });
+
+                    console.log("\nFINAL ANSWER:\n", answer);
+
+                } catch (err) {
+                    console.error("AI ERROR:", err);
+                }
+
+                isProcessingAI = false;
+
+            }, silenceDelay);
+        }
+    });
+
     pythonProcess.stderr.on("data", (data) => {
-        console.error("Python error:");
         console.error(data.toString());
-    })
+    });
 
-    // detect if python exist
-    pythonProcess.on("close", (code)=> {
+    pythonProcess.on("close", () => {
         pythonProcess = null;
     });
 
-    // detect spawn errors
     pythonProcess.on("error", (err) => {
         console.error(err);
-    })
-
+    });
 }
 
-function stopPythonProcess(){
-    if(!pythonProcess)
-        return;
-
-    pythonProcess.kill();
-    pythonProcess = null;
+// ------------------------------
+// STOP PYTHON
+// ------------------------------
+function stopPythonProcess() {
+    if (pythonProcess) {
+        pythonProcess.kill();
+        pythonProcess = null;
+    }
 }
 
-
+// ------------------------------
+// APP LIFECYCLE
+// ------------------------------
 app.whenReady().then(() => {
     createWindow();
     createTrayMenu();
-    startPythonProcesses();
-
-    // activation of stealth mode
-    const gscut_stealth = globalShortcut.register('Control+Shift+H', () => {
-        if (win.isVisible())
-            win.hide();
-        else
-            win.show();
+    
+    globalShortcut.register("Control+Shift+H", () => {
+        if (win) {
+            win.isVisible() ? win.hide() : win.show();
+        }
     });
-
-    // activation of clipboard
-    const gscut_clipboard = globalShortcut.register('Control+Shift+Z', () => {
+    
+    globalShortcut.register("Control+Shift+Z", () => {
         sendClipBoardToGemini();
     });
-
-
+    // startPythonProcesses();
 });
 
-// before quitting do these
 app.on("before-quit", () => {
-    stopPythonProcess()
-})
+    stopPythonProcess();
+});
 
 app.on("window-all-closed", () => {
-
-    if (pyshell) {
-        pyshell.terminate();
-    }
-
     if (process.platform !== "win32") {
         app.quit();
     }
-
 });

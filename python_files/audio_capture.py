@@ -6,9 +6,9 @@ from faster_whisper import WhisperModel
 
 model_size = "tiny.en"
 
-sample_rate = 16000
+sample_rate = 44100
 block_duration = 0.5
-chunk_duration = 2
+chunk_duration = 3   # FIX: slightly larger window improves stability
 channels = 1
 
 frames_per_block = int(sample_rate * block_duration)
@@ -19,72 +19,79 @@ audio_buffer = []
 
 model = WhisperModel(model_size, device="cpu", compute_type="int8")
 
-# --- STEREO MIX UTILITY ---
+last_text = ""   # FIX: deduplication
+
+# ---------------------------
 def get_stereo_mix_device():
-    """Scans all audio host APIs to locate the 'Stereo Mix' index."""
     devices = sd.query_devices()
     for idx, d in enumerate(devices):
-        # Look for 'stereo mix' or hardware equivalents like 'what u hear' / 'waveout mix'
         name = d['name'].lower()
         if ('stereo mix' in name or 'what u hear' in name or 'waveout mix' in name):
-            # Ensure it is treated as an input/capture stream
             if d['max_input_channels'] > 0:
                 return idx
-                
-    # If not found automatically, print devices to help you troubleshoot
-    print("'Stereo Mix' not detected automatically. Available devices:")
-    print(sd.query_devices())
-    raise RuntimeError("Stereo Mix device not found. See list above to find the correct index.")
+    return None
 
-try:
-    SYSTEM_AUDIO_DEVICE = get_stereo_mix_device()
-    print(f"Target acquired! Using Stereo Mix device index: {SYSTEM_AUDIO_DEVICE}")
-except RuntimeError as e:
-    print(e)
-    # You can force a hardcoded index if you see it in the printed list
-    # SYSTEM_AUDIO_DEVICE = 1 
+SYSTEM_AUDIO_DEVICE = get_stereo_mix_device()
+if SYSTEM_AUDIO_DEVICE is None:
+    print("Stereo Mix not found")
     exit()
-# ---------------------------
 
+# ---------------------------
 def audio_callback(indata, frames, time, status):
     if status:
-        print(f"Status error: {status}")
+        print(status)
     audio_queue.put(indata.copy())
 
+# ---------------------------
 def recorder():
-    # MODIFIED: Input stream now explicitly targets the Stereo Mix device index
     with sd.InputStream(
-        samplerate=sample_rate, 
-        channels=channels, 
-        blocksize=frames_per_block, 
-        device=SYSTEM_AUDIO_DEVICE, 
+        samplerate=sample_rate,
+        channels=channels,
+        blocksize=frames_per_block,
+        device=SYSTEM_AUDIO_DEVICE,
         callback=audio_callback
     ):
         while True:
             sd.sleep(100)
 
+# ---------------------------
 def transcriber():
-    global audio_buffer
+    global audio_buffer, last_text
+
     while True:
         block = audio_queue.get()
         audio_buffer.append(block)
 
         total_frames = sum(len(b) for b in audio_buffer)
+
         if total_frames >= frames_per_chunk:
+
             audio_data = np.concatenate(audio_buffer, axis=0)
             audio_buffer = []
 
+            # FIX: DO NOT flatten blindly
+            audio_data = audio_data.reshape(-1)
+
             segments, info = model.transcribe(
-                audio_data.flatten(),
+                audio_data,
                 vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=500),
+                vad_parameters=dict(min_silence_duration_ms=800),  # FIX: more stable
                 language='en',
                 beam_size=1
             )
 
             for segment in segments:
-                print(segment.text, flush=True)
 
-# start thread
+                text = segment.text.strip()
+
+                # FIX: remove duplicates
+                if not text or text == last_text:
+                    continue
+
+                last_text = text
+
+                print(text, flush=True)
+
+# ---------------------------
 threading.Thread(target=recorder, daemon=True).start()
 transcriber()
