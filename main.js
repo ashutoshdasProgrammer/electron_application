@@ -16,7 +16,7 @@ let pythonProcess = null;
 
 let isProcessingAI = false;
 
-const silenceDelay = 2000;
+const silenceDelay = 3000;
 
 // ------------------------------
 // WINDOW
@@ -98,6 +98,7 @@ function startPythonProcesses() {
 
             const clean = line.trim();
             if (!clean) continue;
+            console.log(line);
 
             currentSentence += " " + clean;
 
@@ -160,17 +161,17 @@ function stopPythonProcess() {
 app.whenReady().then(() => {
     createWindow();
     createTrayMenu();
-    
+
     globalShortcut.register("Control+Shift+H", () => {
         if (win) {
             win.isVisible() ? win.hide() : win.show();
         }
     });
-    
+
     globalShortcut.register("Control+Shift+Z", () => {
         sendClipBoardToGemini();
     });
-    // startPythonProcesses();
+    startPythonProcesses();
 });
 
 app.on("before-quit", () => {
