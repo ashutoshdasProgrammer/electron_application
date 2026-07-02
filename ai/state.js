@@ -1,21 +1,19 @@
 const { getFastGroup, getSlowGroup } = require("./config.js");
 
 function wrapGroup(group = []) {
-    return group.map(p => ({
+    return (group || []).map(p => ({
         provider: p.provider,
         model: p.model,
         exhausted: false,
-        keys: p.keys.map(k => ({
-            ref: k,
-            usage: 0,
+
+        // IMPORTANT: DO NOT wrap clients again
+        keys: (p.keys || []).map(client => ({
+            client,              // already a ready client
             exhausted: false
         }))
     }));
 }
 
-/**
- * SINGLE STATE OBJECT (IMPORTANT FIX)
- */
 const state = {
     fast: wrapGroup(getFastGroup()),
     slow: wrapGroup(getSlowGroup()),
@@ -24,10 +22,8 @@ const state = {
 };
 
 function resetAll() {
-
     state.fast = wrapGroup(getFastGroup());
     state.slow = wrapGroup(getSlowGroup());
-
     state.fastIndex = 0;
     state.slowIndex = 0;
 }

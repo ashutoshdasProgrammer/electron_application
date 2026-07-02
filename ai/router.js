@@ -1,6 +1,6 @@
 const { state, resetAll } = require("./state.js");
-const { createStreamHandler } = require("./stream.js");
 const { callModel } = require("./modelCaller.js");
+const { askOllama } = require("./ollama.js");
 
 async function sendToAI(text, onChunk) {
 
@@ -12,8 +12,17 @@ async function sendToAI(text, onChunk) {
     res = await processGroup(state.slow, "SLOW", text, onChunk);
     if (res) return res;
 
-    console.log("\nAll models exhausted → resetting system...\n");
+    // All cloud models exhausted → fall back to local Ollama
+    console.log("\nAll cloud models exhausted → trying Ollama fallback...\n");
 
+    try {
+        const ollamaResult = await askOllama(text, onChunk);
+        if (ollamaResult) return ollamaResult;
+    } catch (err) {
+        console.log("deepseek-coder error");
+    }
+
+    console.log("\nAll models exhausted → resetting system...\n");
     resetAll();
 
     return null;
@@ -21,78 +30,84 @@ async function sendToAI(text, onChunk) {
 
 async function processGroup(group, label, text, onChunk) {
 
-    const startIndex =
-        label === "FAST" ? state.fastIndex : state.slowIndex;
+    // safety guard
+    if (!Array.isArray(group)) {
+        console.error("Invalid group passed:", group);
+        return null;
+    }
+
+    const indexKey = label === "FAST"
+        ? "fastIndex"
+        : "slowIndex";
+
+    const startIndex = state[indexKey] || 0;
 
     for (let i = 0; i < group.length; i++) {
 
         const idx = (startIndex + i) % group.length;
         const provider = group[idx];
 
-        if (provider.exhausted) continue;
+        if (!provider) continue;
 
-        const key = provider.keys.find(k => !k.exhausted);
-        if (!key) {
-            provider.exhausted = true;
+        // provider.keys is array of { client: {type, client}, exhausted }
+        const providerKeys = provider.keys;
+
+        if (!Array.isArray(providerKeys) || providerKeys.length === 0) {
             continue;
         }
 
-        const result = await trySingleKey(provider, key, text, onChunk);
+        // try each key inside provider
+        for (const keyWrapper of providerKeys) {
 
-        if (result) {
+            if (!keyWrapper || keyWrapper.exhausted) continue;
 
-            if (label === "FAST") state.fastIndex = idx + 1;
-            else state.slowIndex = idx + 1;
+            // keyWrapper.client is already { type, client } from clients.js
+            const clientWrapper = keyWrapper.client;
 
-            return result;
+            if (!clientWrapper || !clientWrapper.type) continue;
+
+            try {
+
+                const stream = await callModel(
+                    clientWrapper,
+                    provider.model,
+                    text
+                );
+
+                let final = "";
+
+                for await (const chunk of stream) {
+
+                    const part = chunk?.text || "";
+                    if (!part) continue;
+
+                    final += part;
+
+                    if (onChunk) {
+                        onChunk(part);
+                    }
+                }
+
+                state[indexKey] = idx + 1;
+
+                return final;
+
+            } catch (err) {
+
+                // Show model name + "error" only, not full error
+                console.log(`${provider.model} error`);
+
+                keyWrapper.exhausted = true;
+
+                continue;
+            }
         }
     }
 
     return null;
 }
 
-async function trySingleKey(provider, key, text, onChunk) {
-
-    try {
-
-        const stream = await callModel(key.ref, provider.model, text);
-
-        let final = "";
-        const handleChunk = createStreamHandler(onChunk);
-
-        for await (const chunk of stream) {
-            const part = chunk.text || "";
-            final += part;
-            handleChunk(part);
-        }
-
-        return final;
-
-    } catch (err) {
-
-        const msg = (err.message || "").toLowerCase();
-
-        console.log("\nFAST PATH ERROR");
-        console.log("PROVIDER:", provider.provider);
-        console.log("MODEL:", provider.model);
-        console.log("ERROR:", err.message);
-
-        const isQuota =
-            msg.includes("quota") ||
-            msg.includes("limit") ||
-            msg.includes("429") ||
-            msg.includes("rate");
-
-        if (isQuota) {
-            key.exhausted = true;
-        }
-
-        return null;
-    }
-}
-
 module.exports = {
     sendToAI,
-    processGroup,
-    trySingleKey
+    processGroup
 };

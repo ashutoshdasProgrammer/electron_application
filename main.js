@@ -1,6 +1,15 @@
-
 require("dotenv").config();
-const { app, BrowserWindow, globalShortcut, Tray, Menu, clipboard } = require("electron");
+
+const {
+    app,
+    BrowserWindow,
+    globalShortcut,
+    Tray,
+    Menu,
+    ipcMain,
+    clipboard
+} = require("electron");
+
 const { spawn } = require("child_process");
 const path = require("path");
 
@@ -19,9 +28,22 @@ let isProcessingAI = false;
 const silenceDelay = 3000;
 
 // ------------------------------
+// RELAY TO MOBILE (via renderer IPC)
+// ------------------------------
+// The renderer process owns the WebSocket connection with the correct roomId.
+// We send chunks to it via IPC and it relays them to the mobile client.
+function sendToMobile(data) {
+
+    if (win && !win.isDestroyed()) {
+        win.webContents.send("send-to-mobile", data);
+    }
+}
+
+// ------------------------------
 // WINDOW
 // ------------------------------
 const createWindow = () => {
+
     win = new BrowserWindow({
         width: 800,
         height: 600,
@@ -31,6 +53,12 @@ const createWindow = () => {
         }
     });
 
+    win.webContents.on("did-finish-load", () => {
+
+        win.webContents.send("session-ready", {});
+
+    });
+
     win.loadFile("./index.html");
 };
 
@@ -38,6 +66,7 @@ const createWindow = () => {
 // TRAY MENU
 // ------------------------------
 const createTrayMenu = () => {
+
     trayIcon = new Tray(path.join(__dirname, "./public/icon.png"));
 
     const trayContext = Menu.buildFromTemplate([
@@ -69,22 +98,57 @@ const createTrayMenu = () => {
 };
 
 // ------------------------------
-// CLIPBOARD
+// CLIPBOARD AI TRIGGER (Ctrl+Shift+Z)
+// Adds instruction: "give the correct answer and the explanation of it"
 // ------------------------------
-function sendClipBoardToGemini() {
-    const copiedText = clipboard.readText();
+async function sendClipBoardToAI() {
 
-    sendToAI(copiedText, (chunk) => {
-        process.stdout.write(chunk);
-    });
+    const copiedText = clipboard.readText().trim();
+
+    if (!copiedText) {
+        console.log("[Clipboard] Nothing in clipboard.");
+        return;
+    }
+
+    // Append instruction so AI always gives answer + explanation
+    const prompt =
+        `${copiedText}\n\nGive the correct answer and a clear explanation of it.`;
+
+    console.log("\n[Clipboard] Sending to AI:\n", prompt);
+
+    // Signal mobile: new response starting
+    sendToMobile({ type: "start", source: "clipboard" });
+
+    let buffer = "";
+
+    try {
+
+        await sendToAI(prompt, (chunk) => {
+
+            process.stdout.write(chunk);
+
+            buffer += chunk;
+
+            sendToMobile({
+                type: "stream",
+                text: buffer
+            });
+
+        });
+
+    } catch (err) {
+        console.error("[Clipboard] AI ERROR:", err);
+    }
 }
 
 // ------------------------------
-// PYTHON PIPELINE
+// PYTHON / WHISPER PIPELINE
+// Captures system audio → Whisper transcribes → sends to AI
 // ------------------------------
 function startPythonProcesses() {
 
     const pythonFile = path.join(__dirname, "python_files", "audio_capture.py");
+
     pythonProcess = spawn("python", [pythonFile]);
 
     pythonProcess.stdout.on("data", (data) => {
@@ -98,7 +162,8 @@ function startPythonProcesses() {
 
             const clean = line.trim();
             if (!clean) continue;
-            console.log(line);
+
+            console.log("[Whisper]:", clean);
 
             currentSentence += " " + clean;
 
@@ -112,18 +177,32 @@ function startPythonProcesses() {
                 if (!textToSend) return;
 
                 isProcessingAI = true;
-
                 currentSentence = "";
 
+                console.log("\n[Voice → AI]:", textToSend);
+
+                // Signal mobile: new response starting
+                sendToMobile({ type: "start", source: "voice" });
+
                 try {
-                    const answer = await sendToAI(textToSend, (chunk) => {
+
+                    let buffer = "";
+
+                    await sendToAI(textToSend, (chunk) => {
+
                         process.stdout.write(chunk);
+
+                        buffer += chunk;
+
+                        sendToMobile({
+                            type: "stream",
+                            text: buffer
+                        });
+
                     });
 
-                    console.log("\nFINAL ANSWER:\n", answer);
-
                 } catch (err) {
-                    console.error("AI ERROR:", err);
+                    console.error("[Voice] AI ERROR:", err);
                 }
 
                 isProcessingAI = false;
@@ -133,15 +212,17 @@ function startPythonProcesses() {
     });
 
     pythonProcess.stderr.on("data", (data) => {
-        console.error(data.toString());
+        const msg = data.toString().trim();
+        if (msg) console.error("[Python]:", msg);
     });
 
     pythonProcess.on("close", () => {
+        console.log("[Python] Process exited.");
         pythonProcess = null;
     });
 
     pythonProcess.on("error", (err) => {
-        console.error(err);
+        console.error("[Python] Spawn error:", err);
     });
 }
 
@@ -149,6 +230,7 @@ function startPythonProcesses() {
 // STOP PYTHON
 // ------------------------------
 function stopPythonProcess() {
+
     if (pythonProcess) {
         pythonProcess.kill();
         pythonProcess = null;
@@ -159,6 +241,7 @@ function stopPythonProcess() {
 // APP LIFECYCLE
 // ------------------------------
 app.whenReady().then(() => {
+
     createWindow();
     createTrayMenu();
 
@@ -168,9 +251,11 @@ app.whenReady().then(() => {
         }
     });
 
+    // Ctrl+Shift+Z → read clipboard, ask AI, show on mobile
     globalShortcut.register("Control+Shift+Z", () => {
-        sendClipBoardToGemini();
+        sendClipBoardToAI();
     });
+
     startPythonProcesses();
 });
 

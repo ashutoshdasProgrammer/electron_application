@@ -123,3 +123,7 @@
                                                         │
                                                         ▼
                              Renderer displays transcript
+
+
+
+problem name: ai request concurrency management
