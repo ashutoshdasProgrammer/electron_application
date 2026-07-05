@@ -1,16 +1,25 @@
+// ------------------------------
+// ELEMENTS
+// ------------------------------
 const statusEl = document.getElementById("status");
 const container = document.getElementById("answers-container");
 const emptyState = document.getElementById("empty-state");
 
+// ------------------------------
+// ROOM ID CHECK
+// ------------------------------
 const room = new URLSearchParams(window.location.search).get("room");
 
 if (!room) {
-    setStatus("Room ID missing", "error");
+    setStatus("❌ Room ID missing. Please open this page via the QR code from your desktop app.", "error");
     throw new Error("Room ID missing.");
 }
 
+// ------------------------------
+// SOCKET SETUP
+// ------------------------------
 const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-const socket = new WebSocket(`${wsProtocol}//${window.location.host}`);
+let socket = new WebSocket(`${wsProtocol}//${window.location.host}`);
 
 // Track the currently streaming answer card
 let activeCard = null;
@@ -30,8 +39,8 @@ socket.onmessage = (event) => {
     let message;
     try {
         message = JSON.parse(event.data);
-    } catch {
-        console.error("Invalid JSON:", event.data);
+    } catch (err) {
+        console.error("Invalid JSON from server:", event.data);
         return;
     }
 
@@ -67,8 +76,11 @@ socket.onmessage = (event) => {
 // ------------------------------
 socket.onclose = () => {
     setStatus("Disconnected", "error");
-    // Optional: auto-reconnect
-    setTimeout(() => location.reload(), 3000);
+    // Auto-reconnect after 3s
+    setTimeout(() => {
+        console.log("Reconnecting...");
+        socket = new WebSocket(`${wsProtocol}//${window.location.host}`);
+    }, 3000);
 };
 
 socket.onerror = (err) => {
@@ -85,15 +97,11 @@ function setStatus(text, cssClass) {
 }
 
 // ------------------------------
-// HIDE EMPTY STATE
+// EMPTY STATE HELPERS
 // ------------------------------
 function hideEmptyState() {
     if (emptyState) emptyState.style.display = "none";
 }
-
-// ------------------------------
-// SHOW EMPTY STATE
-// ------------------------------
 function showEmptyState() {
     if (emptyState) emptyState.style.display = "flex";
 }
