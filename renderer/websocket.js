@@ -3,8 +3,9 @@ const { setSocket, getSocket } = require("./common");
 
 function connectToSignalingServer() {
 
+    const port = process.env.PORT || 4011;
     // Connect to localhost since signaling server runs on same machine
-    const socket = new WebSocket("ws://localhost:3000");
+    const socket = new WebSocket(`ws://localhost:${port}`);
 
     socket.onopen = () => {
 

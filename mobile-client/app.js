@@ -1,6 +1,6 @@
-const statusEl     = document.getElementById("status");
-const sourceBadge  = document.getElementById("source-badge");
-const answerEl     = document.getElementById("answer");
+const statusEl = document.getElementById("status");
+const container = document.getElementById("answers-container");
+const emptyState = document.getElementById("empty-state");
 
 const room = new URLSearchParams(window.location.search).get("room");
 
@@ -9,13 +9,17 @@ if (!room) {
     throw new Error("Room ID missing.");
 }
 
-const socket = new WebSocket(`ws://${window.location.hostname}:3000`);
+const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+const socket = new WebSocket(`${wsProtocol}//${window.location.host}`);
+
+// Track the currently streaming answer card
+let activeCard = null;
 
 // ------------------------------
 // CONNECT
 // ------------------------------
 socket.onopen = () => {
-    setStatus("Connecting...", "");
+    setStatus("Connecting…", "");
 
     socket.send(JSON.stringify({
         type: "mobile-join",
@@ -50,18 +54,24 @@ socket.onmessage = (event) => {
             setStatus("Desktop Off", "error");
             break;
 
-        // Sent by main.js before a new AI response starts
-        case "start":
-            // Clear previous answer, show source
-            answerEl.innerHTML = "";
-            sourceBadge.textContent =
-                message.source === "clipboard" ? "📋 Clipboard" : "🎤 Voice";
-            setStatus("Streaming...", "streaming");
+        // A new AI response is starting — create a new card (keep old ones)
+        case "new-answer":
+            hideEmptyState();
+            activeCard = createAnswerCard(message.source);
+            setStatus("Streaming…", "streaming");
             break;
 
-        // Each AI chunk arrives here — render the full accumulated text
+        // Each AI chunk — update ONLY the active (latest) card
         case "stream":
-            renderAnswer(message.text);
+            if (activeCard) {
+                renderInCard(activeCard, message.text);
+            }
+            break;
+
+        // Ctrl+Shift+X was pressed — wipe everything
+        case "clear":
+            clearAllAnswers();
+            setStatus("Listening…", "listening");
             break;
 
         default:
@@ -89,46 +99,109 @@ function setStatus(text, cssClass) {
 }
 
 // ------------------------------
-// RENDER ANSWER with:
-//   - Green comment lines (// ... or # ...)
-//   - Blinking cursor while streaming
+// HIDE EMPTY STATE
 // ------------------------------
-function renderAnswer(text) {
+function hideEmptyState() {
+    if (emptyState) {
+        emptyState.style.display = "none";
+    }
+}
+
+// ------------------------------
+// SHOW EMPTY STATE
+// ------------------------------
+function showEmptyState() {
+    if (emptyState) {
+        emptyState.style.display = "flex";
+    }
+}
+
+// ------------------------------
+// CREATE A NEW ANSWER CARD (appended, old ones stay)
+// ------------------------------
+function createAnswerCard(source) {
+
+    const card = document.createElement("div");
+    card.className = "answer-card";
+
+    const sourceTag = document.createElement("div");
+    sourceTag.className = "source-tag";
+    sourceTag.textContent = source === "clipboard" ? "📋 clipboard" : "🎤 voice";
+
+    const answerText = document.createElement("div");
+    answerText.className = "answer-text";
+
+    card.appendChild(sourceTag);
+    card.appendChild(answerText);
+    container.appendChild(card);
+
+    // Scroll to the new card
+    card.scrollIntoView({ behavior: "smooth", block: "end" });
+
+    return card;
+}
+
+// ------------------------------
+// RENDER TEXT INTO A SPECIFIC CARD
+// Strips markdown, keeps it clean and compact
+// ------------------------------
+function renderInCard(card, text) {
 
     if (!text) return;
 
-    setStatus("Streaming...", "streaming");
+    const textEl = card.querySelector(".answer-text");
+    if (!textEl) return;
 
-    const lines = text.split("\n");
+    // Clean up the text — strip markdown formatting for clean display
+    const cleaned = stripMarkdown(text);
 
-    const htmlLines = lines.map((line) => {
-
-        const escaped = escapeHtml(line);
-        const trimmed = line.trimStart();
-
-        // Full-line comment: // or #
-        if (trimmed.startsWith("//") || trimmed.startsWith("#")) {
-            return `<span class="comment">${escaped}</span>`;
-        }
-
-        // Inline // comment at end of a code line
-        const inlineIdx = line.indexOf("//");
-        if (inlineIdx > 0) {
-            const codePart   = escapeHtml(line.slice(0, inlineIdx));
-            const commentPart = escapeHtml(line.slice(inlineIdx));
-            return `${codePart}<span class="comment">${commentPart}</span>`;
-        }
-
-        return escaped;
-    });
-
-    // Join lines and add blinking cursor at end
-    answerEl.innerHTML =
-        htmlLines.join("\n") +
+    // Set text with blinking cursor at end
+    textEl.innerHTML =
+        escapeHtml(cleaned) +
         `<span class="cursor"></span>`;
 
     // Auto-scroll to bottom
-    window.scrollTo(0, document.body.scrollHeight);
+    card.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+// ------------------------------
+// CLEAR ALL ANSWERS (Ctrl+Shift+X)
+// ------------------------------
+function clearAllAnswers() {
+
+    // Remove all answer cards
+    const cards = container.querySelectorAll(".answer-card");
+    cards.forEach((card) => card.remove());
+
+    activeCard = null;
+
+    // Show empty state again
+    showEmptyState();
+}
+
+// ------------------------------
+// STRIP MARKDOWN (keep text clean & compact)
+// ------------------------------
+function stripMarkdown(text) {
+    return text
+        // Remove bold/italic markers
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/\*(.+?)\*/g, "$1")
+        .replace(/__(.+?)__/g, "$1")
+        .replace(/_(.+?)_/g, "$1")
+        // Remove headers (## etc.)
+        .replace(/^#{1,6}\s+/gm, "")
+        // Remove bullet points
+        .replace(/^\s*[-*+]\s+/gm, "• ")
+        // Remove numbered lists prefix
+        .replace(/^\s*\d+\.\s+/gm, "")
+        // Remove inline code backticks
+        .replace(/`([^`]+)`/g, "$1")
+        // Remove code blocks
+        .replace(/```[\s\S]*?```/g, "")
+        // Collapse multiple newlines into one
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
 }
 
 // ------------------------------
@@ -140,5 +213,7 @@ function escapeHtml(str) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
+        .replace(/'/g, "&#039;")
+        // Preserve newlines as <br> for display
+        .replace(/\n/g, "<br>");
 }

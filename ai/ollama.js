@@ -57,7 +57,7 @@ function buildPrompt(text) {
  * @param {function} onChunk - Called with each streamed text chunk
  * @returns {Promise<string>} - Full response text
  */
-async function askOllama(text, onChunk) {
+async function askOllama(text, onChunk, signal) {
 
     const MODEL = "deepseek-coder";
 
@@ -73,6 +73,11 @@ async function askOllama(text, onChunk) {
 
     return new Promise((resolve, reject) => {
 
+        if (signal?.aborted) {
+            reject(new Error("Aborted"));
+            return;
+        }
+
         const options = {
             hostname: "127.0.0.1",
             port: 11434,
@@ -81,7 +86,8 @@ async function askOllama(text, onChunk) {
             headers: {
                 "Content-Type": "application/json",
                 "Content-Length": Buffer.byteLength(requestBody)
-            }
+            },
+            signal
         };
 
         const req = http.request(options, (res) => {
@@ -95,6 +101,12 @@ async function askOllama(text, onChunk) {
             let rawBuffer = "";
 
             res.on("data", (chunk) => {
+
+                if (signal?.aborted) {
+                    req.destroy();
+                    reject(new Error("Aborted"));
+                    return;
+                }
 
                 rawBuffer += chunk.toString();
 
@@ -137,6 +149,13 @@ async function askOllama(text, onChunk) {
                 reject(err);
             });
         });
+
+        if (signal) {
+            signal.addEventListener("abort", () => {
+                req.destroy();
+                reject(new Error("Aborted"));
+            });
+        }
 
         req.on("error", (err) => {
             reject(err);

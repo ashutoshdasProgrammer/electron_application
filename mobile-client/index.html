@@ -6,7 +6,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 
-    <title>AI Answer</title>
+    <title>Interview Aid</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 
     <style>
 
@@ -16,96 +20,182 @@
             padding: 0;
         }
 
-        body {
-            font-family: 'Segoe UI', Arial, sans-serif;
-            background: #0d0d0d;
-            color: #e0e0e0;
-            padding: 16px;
-            min-height: 100vh;
+        html, body {
+            height: 100%;
+            overflow-x: hidden;
         }
 
-        /* ---- Header ---- */
-        .header {
+        body {
+            font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+            background: #0a0a0a;
+            color: #d4d4d4;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ---- Top bar ---- */
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            border-bottom: 1px solid #2a2a2a;
-            padding-bottom: 10px;
-            margin-bottom: 12px;
+            padding: 12px 16px;
+            background: rgba(10, 10, 10, 0.85);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-bottom: 1px solid rgba(255,255,255,0.06);
         }
 
-        .header h2 {
-            font-size: 17px;
-            color: #ffffff;
+        .topbar-title {
+            font-size: 14px;
             font-weight: 600;
+            color: #f5f5f5;
+            letter-spacing: -0.3px;
         }
 
         /* ---- Status pill ---- */
         #status {
-            font-size: 12px;
-            font-weight: 600;
-            padding: 4px 10px;
-            border-radius: 20px;
-            background: #1e1e1e;
-            color: #777;
-            border: 1px solid #333;
-            transition: all 0.3s;
-        }
-
-        #status.connected  { color: #4caf50; border-color: #4caf50; }
-        #status.streaming  { color: #2196f3; border-color: #2196f3; }
-        #status.error      { color: #f44336; border-color: #f44336; }
-
-        /* ---- Source badge ---- */
-        #source-badge {
             font-size: 11px;
+            font-weight: 500;
+            padding: 3px 10px;
+            border-radius: 100px;
+            background: rgba(255,255,255,0.05);
+            color: #666;
+            border: 1px solid rgba(255,255,255,0.08);
+            transition: all 0.3s ease;
+        }
+
+        #status.connected {
+            color: #34d399;
+            border-color: rgba(52, 211, 153, 0.3);
+            background: rgba(52, 211, 153, 0.08);
+        }
+
+        #status.streaming {
+            color: #60a5fa;
+            border-color: rgba(96, 165, 250, 0.3);
+            background: rgba(96, 165, 250, 0.08);
+            animation: pulse-status 1.5s ease-in-out infinite;
+        }
+
+        #status.error {
+            color: #f87171;
+            border-color: rgba(248, 113, 113, 0.3);
+            background: rgba(248, 113, 113, 0.08);
+        }
+
+        #status.listening {
+            color: #a78bfa;
+            border-color: rgba(167, 139, 250, 0.3);
+            background: rgba(167, 139, 250, 0.08);
+        }
+
+        @keyframes pulse-status {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
+        /* ---- Answers container ---- */
+        #answers-container {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 8px 12px 80px 12px;
+        }
+
+        /* ---- Single answer card ---- */
+        .answer-card {
+            background: rgba(255, 255, 255, 0.03);
+            border-left: 2px solid rgba(96, 165, 250, 0.4);
+            padding: 10px 12px;
+            border-radius: 0 6px 6px 0;
+            animation: card-in 0.25s ease-out;
+        }
+
+        .answer-card:nth-child(odd) {
+            border-left-color: rgba(52, 211, 153, 0.4);
+        }
+
+        .answer-card .source-tag {
+            font-size: 10px;
+            font-weight: 500;
             color: #555;
-            margin-bottom: 10px;
-            letter-spacing: 0.5px;
             text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-bottom: 4px;
         }
 
-        /* ---- Answer box ---- */
-        #answer {
-            font-size: 15px;
-            line-height: 1.85;
-            white-space: pre-wrap;
+        .answer-card .answer-text {
+            font-size: 13.5px;
+            line-height: 1.65;
+            color: #e5e5e5;
             word-break: break-word;
-            background: #111;
-            padding: 14px;
-            border-radius: 10px;
-            border: 1px solid #1e1e1e;
-            min-height: 100px;
         }
 
-        /* ---- Comment highlighting in green ---- */
-        .comment {
-            color: #4caf50;
-            font-style: italic;
-        }
-
-        /* ---- Inline code ---- */
-        .code-word {
-            font-family: 'Courier New', monospace;
-            background: #1e1e1e;
-            padding: 0 3px;
-            border-radius: 3px;
-            font-size: 13px;
+        @keyframes card-in {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
         }
 
         /* ---- Blinking cursor while streaming ---- */
         .cursor {
             display: inline-block;
             width: 2px;
-            height: 1em;
-            background: #2196f3;
-            margin-left: 2px;
+            height: 0.9em;
+            background: #60a5fa;
+            margin-left: 1px;
             vertical-align: text-bottom;
-            animation: blink 0.8s step-start infinite;
+            border-radius: 1px;
+            animation: blink 0.7s step-start infinite;
         }
 
         @keyframes blink {
             50% { opacity: 0; }
+        }
+
+        /* ---- Empty state ---- */
+        #empty-state {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding-top: 30vh;
+            color: #333;
+            text-align: center;
+        }
+
+        #empty-state .icon {
+            font-size: 28px;
+            margin-bottom: 10px;
+            opacity: 0.5;
+        }
+
+        #empty-state .hint {
+            font-size: 13px;
+            color: #444;
+            line-height: 1.5;
+        }
+
+        /* ---- Scrollbar (subtle) ---- */
+        ::-webkit-scrollbar {
+            width: 3px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255,255,255,0.1);
+            border-radius: 10px;
         }
 
     </style>
@@ -114,14 +204,17 @@
 
 <body>
 
-    <div class="header">
-        <h2>AI Answer</h2>
-        <div id="status">Connecting...</div>
+    <div class="topbar">
+        <div class="topbar-title">Interview Aid</div>
+        <div id="status">Connecting…</div>
     </div>
 
-    <div id="source-badge"></div>
-
-    <div id="answer"></div>
+    <div id="answers-container">
+        <div id="empty-state">
+            <div class="icon">🎧</div>
+            <div class="hint">Waiting for questions…</div>
+        </div>
+    </div>
 
     <script src="app.js"></script>
 

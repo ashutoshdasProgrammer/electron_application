@@ -13,6 +13,9 @@ const {
 const { spawn } = require("child_process");
 const path = require("path");
 
+// Boot the signaling server in-process (HTTP + WebSocket on port 3000)
+require("./signaling/server");
+
 const { sendToAI } = require("./ai/router");
 
 let win;
@@ -26,6 +29,11 @@ let pythonProcess = null;
 let isProcessingAI = false;
 
 const silenceDelay = 3000;
+
+// ------------------------------
+// CONVERSATION HISTORY (keeps context across questions)
+// ------------------------------
+let conversationHistory = [];
 
 // ------------------------------
 // RELAY TO MOBILE (via renderer IPC)
@@ -98,6 +106,13 @@ const createTrayMenu = () => {
 };
 
 // ------------------------------
+// ACTIVE REQUEST STATE (for cancellation)
+// ------------------------------
+let activeAbortController = null;
+let activeQuestion = "";
+let activeBuffer = "";
+
+// ------------------------------
 // CLIPBOARD AI TRIGGER (Ctrl+Shift+Z)
 // Adds instruction: "give the correct answer and the explanation of it"
 // ------------------------------
@@ -110,35 +125,104 @@ async function sendClipBoardToAI() {
         return;
     }
 
+    // Cancel any active AI request before starting a new one
+    if (activeAbortController) {
+        activeAbortController.abort();
+        if (activeQuestion && activeBuffer) {
+            conversationHistory.push({
+                question: activeQuestion,
+                answer: activeBuffer + " [interrupted]"
+            });
+        }
+    }
+
+    activeAbortController = new AbortController();
+    activeQuestion = copiedText;
+    activeBuffer = "";
+    isProcessingAI = true;
+
     // Append instruction so AI always gives answer + explanation
     const prompt =
         `${copiedText}\n\nGive the correct answer and a clear explanation of it.`;
 
     console.log("\n[Clipboard] Sending to AI:\n", prompt);
 
-    // Signal mobile: new response starting
-    sendToMobile({ type: "start", source: "clipboard" });
-
-    let buffer = "";
+    // Signal mobile: new answer card is starting (append, don't replace)
+    sendToMobile({ type: "new-answer", source: "clipboard" });
 
     try {
 
-        await sendToAI(prompt, (chunk) => {
+        const result = await sendToAI(prompt, (chunk) => {
 
             process.stdout.write(chunk);
 
-            buffer += chunk;
+            activeBuffer += chunk;
 
             sendToMobile({
                 type: "stream",
-                text: buffer
+                text: activeBuffer
             });
 
-        });
+        }, conversationHistory, activeAbortController.signal);
+
+        // Store in conversation history for context
+        if (result && activeAbortController && !activeAbortController.signal.aborted) {
+            conversationHistory.push({
+                question: copiedText,
+                answer: result
+            });
+        }
 
     } catch (err) {
-        console.error("[Clipboard] AI ERROR:", err);
+        if (err.message === "Aborted" || activeAbortController?.signal.aborted) {
+            console.log("[Clipboard] AI request aborted.");
+        } else {
+            console.error("[Clipboard] AI ERROR:", err);
+        }
+    } finally {
+        activeAbortController = null;
+        activeQuestion = "";
+        activeBuffer = "";
+        isProcessingAI = false;
     }
+}
+
+// ------------------------------
+// RESET EVERYTHING (Ctrl+Shift+X)
+// Clear mobile, clear context, restart audio listener
+// ------------------------------
+function resetEverything() {
+
+    console.log("\n[Reset] Ctrl+Shift+X pressed — clearing everything...\n");
+
+    // 1. Abort any active AI request
+    if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+    }
+
+    // 2. Tell mobile to clear all answer cards
+    sendToMobile({ type: "clear" });
+
+    // 3. Clear conversation history (AI context)
+    conversationHistory = [];
+
+    // 4. Clear audio buffers
+    stdoutBuffer = "";
+    currentSentence = "";
+    if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+    }
+    activeQuestion = "";
+    activeBuffer = "";
+    isProcessingAI = false;
+
+    // 5. Kill and restart Python audio capture
+    stopPythonProcess();
+    startPythonProcesses();
+
+    console.log("[Reset] Everything cleared, listening restarted.\n");
 }
 
 // ------------------------------
@@ -165,6 +249,22 @@ function startPythonProcesses() {
 
             console.log("[Whisper]:", clean);
 
+            // New sound has arrived! Let's abort active AI if processing
+            if (isProcessingAI && activeAbortController) {
+                console.log("[Voice] New sound detected during streaming. Aborting active AI...");
+                activeAbortController.abort();
+                if (activeQuestion && activeBuffer) {
+                    conversationHistory.push({
+                        question: activeQuestion,
+                        answer: activeBuffer + " [interrupted]"
+                    });
+                }
+                activeAbortController = null;
+                activeQuestion = "";
+                activeBuffer = "";
+                isProcessingAI = false;
+            }
+
             currentSentence += " " + clean;
 
             if (silenceTimer) clearTimeout(silenceTimer);
@@ -176,36 +276,52 @@ function startPythonProcesses() {
                 const textToSend = currentSentence.trim();
                 if (!textToSend) return;
 
+                activeAbortController = new AbortController();
+                activeQuestion = textToSend;
+                activeBuffer = "";
                 isProcessingAI = true;
                 currentSentence = "";
 
                 console.log("\n[Voice → AI]:", textToSend);
 
-                // Signal mobile: new response starting
-                sendToMobile({ type: "start", source: "voice" });
+                // Signal mobile: new answer card is starting (append, don't replace)
+                sendToMobile({ type: "new-answer", source: "voice" });
 
                 try {
 
-                    let buffer = "";
-
-                    await sendToAI(textToSend, (chunk) => {
+                    const result = await sendToAI(textToSend, (chunk) => {
 
                         process.stdout.write(chunk);
 
-                        buffer += chunk;
+                        activeBuffer += chunk;
 
                         sendToMobile({
                             type: "stream",
-                            text: buffer
+                            text: activeBuffer
                         });
 
-                    });
+                    }, conversationHistory, activeAbortController.signal);
+
+                    // Store in conversation history for context
+                    if (result && activeAbortController && !activeAbortController.signal.aborted) {
+                        conversationHistory.push({
+                            question: textToSend,
+                            answer: result
+                        });
+                    }
 
                 } catch (err) {
-                    console.error("[Voice] AI ERROR:", err);
+                    if (err.message === "Aborted" || activeAbortController?.signal.aborted) {
+                        console.log("[Voice] AI request aborted by new sound.");
+                    } else {
+                        console.error("[Voice] AI ERROR:", err);
+                    }
+                } finally {
+                    activeAbortController = null;
+                    activeQuestion = "";
+                    activeBuffer = "";
+                    isProcessingAI = false;
                 }
-
-                isProcessingAI = false;
 
             }, silenceDelay);
         }
@@ -254,6 +370,11 @@ app.whenReady().then(() => {
     // Ctrl+Shift+Z → read clipboard, ask AI, show on mobile
     globalShortcut.register("Control+Shift+Z", () => {
         sendClipBoardToAI();
+    });
+
+    // Ctrl+Shift+X → clear everything, restart listening
+    globalShortcut.register("Control+Shift+X", () => {
+        resetEverything();
     });
 
     startPythonProcesses();

@@ -51,9 +51,10 @@ const wss = new WebSocket.Server({
 |--------------------------------------------------------------------------
 */
 
-httpServer.listen(3000, () => {
+const port = process.env.PORT || 4011;
+httpServer.listen(port, () => {
 
-    console.log("HTTP + WebSocket Server Started");
+    console.log(`HTTP + WebSocket Server Started on port ${port}`);
 
 });
 

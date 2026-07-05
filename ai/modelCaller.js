@@ -1,11 +1,8 @@
 function createStream(text) {
-
     return {
         async *[Symbol.asyncIterator]() {
-
             // simple simulated streaming (token-like chunks)
             const words = text.split(" ");
-
             for (const word of words) {
                 yield { text: word + " " };
             }
@@ -13,7 +10,7 @@ function createStream(text) {
     };
 }
 
-async function callModel(clientWrapper, model, text) {
+async function callModel(clientWrapper, model, text, signal) {
 
     if (!clientWrapper || !clientWrapper.type) {
         throw new Error("Invalid client wrapper passed to callModel");
@@ -25,32 +22,48 @@ async function callModel(clientWrapper, model, text) {
     // OPENAI
     // ----------------------------
     if (type === "openai") {
-
-        const response = await client.chat.completions.create({
+        const responseStream = await client.chat.completions.create({
             model,
             messages: [
                 { role: "user", content: text }
-            ]
-        });
+            ],
+            stream: true
+        }, { signal });
 
-        const output =
-            response.choices?.[0]?.message?.content || "";
-
-        return createStream(output);
+        return {
+            async *[Symbol.asyncIterator]() {
+                for await (const chunk of responseStream) {
+                    if (signal?.aborted) break;
+                    const content = chunk.choices?.[0]?.delta?.content || "";
+                    if (content) {
+                        yield { text: content };
+                    }
+                }
+            }
+        };
     }
 
     // ----------------------------
     // GEMINI
     // ----------------------------
     if (type === "gemini") {
-
         const genModel = client.getGenerativeModel({ model });
 
-        const result = await genModel.generateContent(text);
+        const result = await genModel.generateContentStream({
+            contents: [{ role: "user", parts: [{ text }] }]
+        }, { signal });
 
-        const output = result.response.text();
-
-        return createStream(output);
+        return {
+            async *[Symbol.asyncIterator]() {
+                for await (const chunk of result.stream) {
+                    if (signal?.aborted) break;
+                    const content = chunk.text();
+                    if (content) {
+                        yield { text: content };
+                    }
+                }
+            }
+        };
     }
 
     // ----------------------------

@@ -16,11 +16,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     ipcRenderer.on("session-ready", (event, data) => {
-        console.log("SESSION:", data.roomId);
+        console.log("SESSION:", roomId);
     });
 
+    const port = process.env.PORT || 4011;
     const secureMobileEndpoint =
-        `http://${process.env.ipaddress}:3000/mobile-client/index.html?room=${roomId}`;
+        `http://${process.env.ipaddress}:${port}/mobile-client/index.html?room=${roomId}`;
 
     const canvas = document.getElementById("qr-canvas");
     const ctx = canvas.getContext("2d");
