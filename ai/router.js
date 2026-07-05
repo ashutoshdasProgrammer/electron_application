@@ -4,7 +4,6 @@ const { askOllama } = require("./ollama.js");
 
 // Build a context-aware prompt from conversation history
 function buildContextPrompt(text, history) {
-
     const systemInstruction =
         "You are answering interview questions. " +
         "Give the correct answer in 1-2 concise sentences. " +
@@ -14,10 +13,7 @@ function buildContextPrompt(text, history) {
     let contextBlock = "";
 
     if (Array.isArray(history) && history.length > 0) {
-
-        // Keep last 5 Q&A pairs for context
         const recent = history.slice(-5);
-
         const pairs = recent.map(
             (h) => `Q: ${h.question}\nA: ${h.answer}`
         ).join("\n\n");
@@ -29,9 +25,7 @@ function buildContextPrompt(text, history) {
 }
 
 async function sendToAI(text, onChunk, history, signal) {
-
     const prompt = buildContextPrompt(text, history);
-
     console.log("\nINPUT:\n", prompt);
 
     let res = await processGroup(state.fast, "FAST", prompt, onChunk, signal);
@@ -50,7 +44,7 @@ async function sendToAI(text, onChunk, history, signal) {
         if (err.message === "Aborted" || signal?.aborted) {
             throw err;
         }
-        console.log("deepseek-coder error");
+        console.log("Ollama error:", err.message);
     }
 
     console.log("\nAll models exhausted → resetting system...\n");
@@ -60,45 +54,29 @@ async function sendToAI(text, onChunk, history, signal) {
 }
 
 async function processGroup(group, label, text, onChunk, signal) {
-
-    // safety guard
     if (!Array.isArray(group)) {
         console.error("Invalid group passed:", group);
         return null;
     }
 
-    const indexKey = label === "FAST"
-        ? "fastIndex"
-        : "slowIndex";
-
+    const indexKey = label === "FAST" ? "fastIndex" : "slowIndex";
     const startIndex = state[indexKey] || 0;
 
     for (let i = 0; i < group.length; i++) {
-
         const idx = (startIndex + i) % group.length;
         const provider = group[idx];
-
         if (!provider) continue;
 
-        // provider.keys is array of { client: {type, client}, exhausted }
         const providerKeys = provider.keys;
+        if (!Array.isArray(providerKeys) || providerKeys.length === 0) continue;
 
-        if (!Array.isArray(providerKeys) || providerKeys.length === 0) {
-            continue;
-        }
-
-        // try each key inside provider
         for (const keyWrapper of providerKeys) {
-
             if (!keyWrapper || keyWrapper.exhausted) continue;
 
-            // keyWrapper.client is already { type, client } from clients.js
             const clientWrapper = keyWrapper.client;
-
             if (!clientWrapper || !clientWrapper.type) continue;
 
             try {
-
                 const stream = await callModel(
                     clientWrapper,
                     provider.model,
@@ -107,36 +85,25 @@ async function processGroup(group, label, text, onChunk, signal) {
                 );
 
                 let final = "";
-
                 for await (const chunk of stream) {
-                    if (signal?.aborted) {
-                        throw new Error("Aborted");
-                    }
+                    if (signal?.aborted) throw new Error("Aborted");
 
                     const part = chunk?.text || "";
                     if (!part) continue;
 
                     final += part;
-
-                    if (onChunk) {
-                        onChunk(part);
-                    }
+                    if (onChunk) onChunk(part);
                 }
 
-                state[indexKey] = idx + 1;
-
+                state[indexKey] = (idx + 1) % group.length;
                 return final;
 
             } catch (err) {
                 if (err.message === "Aborted" || signal?.aborted) {
-                    throw err; // bubble up abort
+                    throw err;
                 }
-
-                // Show model name + "error" only, not full error
-                console.log(`${provider.model} error`);
-
+                console.log(`${provider.model} error: ${err.message}`);
                 keyWrapper.exhausted = true;
-
                 continue;
             }
         }

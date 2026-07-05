@@ -5,32 +5,24 @@ const { GoogleGenerativeAI } = require("@google/generative-ai");
  * OPENAI CLIENT WRAPPER
  */
 function openaiClient(apiKey) {
-
-    if (!apiKey) return null;
-
-    const client = new OpenAI({
-        apiKey
-    });
-
-    return {
-        type: "openai",
-        client
-    };
+    if (!apiKey) {
+        console.warn("OpenAI API key missing");
+        return null;
+    }
+    const client = new OpenAI({ apiKey });
+    return { type: "openai", client };
 }
 
 /**
  * GEMINI CLIENT WRAPPER
  */
 function geminiClient(apiKey) {
-
-    if (!apiKey) return null;
-
+    if (!apiKey) {
+        console.warn("Gemini API key missing");
+        return null;
+    }
     const client = new GoogleGenerativeAI(apiKey);
-
-    return {
-        type: "gemini",
-        client
-    };
+    return { type: "gemini", client };
 }
 
 module.exports = {

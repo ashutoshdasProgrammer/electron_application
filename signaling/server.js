@@ -21,7 +21,6 @@ const app = express();
 | STATIC FILES
 |--------------------------------------------------------------------------
 */
-
 app.use(
     "/mobile-client",
     express.static(path.join(__dirname, "../mobile-client"))
@@ -32,7 +31,6 @@ app.use(
 | HTTP SERVER
 |--------------------------------------------------------------------------
 */
-
 const httpServer = http.createServer(app);
 
 /*
@@ -40,22 +38,17 @@ const httpServer = http.createServer(app);
 | WEBSOCKET SERVER
 |--------------------------------------------------------------------------
 */
-
-const wss = new WebSocket.Server({
-    server: httpServer
-});
+const wss = new WebSocket.Server({ server: httpServer });
 
 /*
 |--------------------------------------------------------------------------
 | START SERVER
 |--------------------------------------------------------------------------
 */
-
-const port = process.env.PORT || 4011;
+// Match port with main.js (default 3000)
+const port = process.env.PORT || 3000;
 httpServer.listen(port, () => {
-
     console.log(`HTTP + WebSocket Server Started on port ${port}`);
-
 });
 
 /*
@@ -63,118 +56,57 @@ httpServer.listen(port, () => {
 | CONNECTION
 |--------------------------------------------------------------------------
 */
-
 wss.on("connection", (socket) => {
-
     console.log("Client Connected");
 
     socket.on("message", (raw) => {
-
         let message;
-
         try {
-
             message = JSON.parse(raw.toString());
-
-        }
-        catch {
-
+        } catch (err) {
+            console.error("[WS] Invalid JSON:", raw.toString());
             return;
-
         }
-
-        /*
-        --------------------------------------------------
-        Desktop Register
-        --------------------------------------------------
-        */
-
+        
+        // Desktop Register
         if (message.type === "desktop-register") {
-
             createRoom(message.room, socket);
-
             socket.room = message.room;
             socket.role = "desktop";
-
             console.log("Desktop Registered:", message.room);
-
             return;
-
         }
 
-        /*
-        --------------------------------------------------
-        Mobile Join
-        --------------------------------------------------
-        */
-
+        // Mobile Join
         if (message.type === "mobile-join") {
-
             if (!roomExists(message.room)) {
-
-                socket.send(JSON.stringify({
-
-                    type: "room-not-found"
-
-                }));
-
+                socket.send(JSON.stringify({ type: "room-not-found" }));
                 return;
-
             }
 
             const room = getRoom(message.room);
-
             room.mobile = socket;
-
             socket.room = message.room;
             socket.role = "mobile";
 
             console.log("Mobile Joined:", message.room);
 
-            room.desktop.send(JSON.stringify({
-
-                type: "mobile-connected"
-
-            }));
-
-            socket.send(JSON.stringify({
-
-                type: "join-success"
-
-            }));
-
+            room.desktop.send(JSON.stringify({ type: "mobile-connected" }));
+            socket.send(JSON.stringify({ type: "join-success" }));
             return;
-
         }
 
-        /*
-        --------------------------------------------------
-        Desktop -----> Mobile
-        --------------------------------------------------
-        */
-
+        // Desktop → Mobile
         if (message.type === "relay-mobile") {
-
             sendToMobile(socket.room, message.payload);
-
             return;
-
         }
 
-        /*
-        --------------------------------------------------
-        Mobile -----> Desktop
-        --------------------------------------------------
-        */
-
+        // Mobile → Desktop
         if (message.type === "relay-desktop") {
-
             sendToDesktop(socket.room, message.payload);
-
             return;
-
         }
-
     });
 
     /*
@@ -182,52 +114,27 @@ wss.on("connection", (socket) => {
     CLOSE
     --------------------------------------------------
     */
-
     socket.on("close", () => {
-
-        if (!socket.room)
-            return;
-
-        if (!roomExists(socket.room))
-            return;
+        if (!socket.room || !roomExists(socket.room)) return;
 
         const room = getRoom(socket.room);
 
         if (socket.role === "desktop") {
-
             if (room.mobile) {
-
-                room.mobile.send(JSON.stringify({
-
-                    type: "desktop-disconnected"
-
-                }));
-
+                room.mobile.send(JSON.stringify({ type: "desktop-disconnected" }));
             }
-
             removeRoom(socket.room);
-
             console.log("Desktop Left");
-
-        }
-        else {
-
+        } else {
             room.mobile = null;
-
             if (room.desktop) {
-
-                room.desktop.send(JSON.stringify({
-
-                    type: "mobile-disconnected"
-
-                }));
-
+                room.desktop.send(JSON.stringify({ type: "mobile-disconnected" }));
             }
-
+            // Clean up if desktop also gone
+            if (!room.desktop) {
+                removeRoom(socket.room);
+            }
             console.log("Mobile Left");
-
         }
-
     });
-
 });

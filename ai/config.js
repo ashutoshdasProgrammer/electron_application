@@ -27,14 +27,14 @@ function getSlowGroup() {
             provider: "openai",
             model: "gpt-4o",
             keys: [
-                openaiClient(process.env.openaiFullKey1)
+                openaiClient(process.env.openai3)
             ].filter(Boolean)
         },
         {
             provider: "gemini",
             model: "gemini-3.5-flash",
             keys: [
-                geminiClient(process.env.geminiProKey1)
+                geminiClient(process.env.geminiFlashKey1)
             ].filter(Boolean)
         }
     ];

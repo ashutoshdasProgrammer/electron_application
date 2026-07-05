@@ -20,62 +20,45 @@ let activeCard = null;
 // ------------------------------
 socket.onopen = () => {
     setStatus("Connecting…", "");
-
-    socket.send(JSON.stringify({
-        type: "mobile-join",
-        room
-    }));
+    socket.send(JSON.stringify({ type: "mobile-join", room }));
 };
 
 // ------------------------------
 // MESSAGE HANDLER
 // ------------------------------
 socket.onmessage = (event) => {
-
     let message;
-
     try {
         message = JSON.parse(event.data);
     } catch {
+        console.error("Invalid JSON:", event.data);
         return;
     }
 
     switch (message.type) {
-
         case "join-success":
             setStatus("Connected ✓", "connected");
             break;
-
         case "room-not-found":
             setStatus("Room Not Found", "error");
             break;
-
         case "desktop-disconnected":
             setStatus("Desktop Off", "error");
             break;
-
-        // A new AI response is starting — create a new card (keep old ones)
         case "new-answer":
             hideEmptyState();
             activeCard = createAnswerCard(message.source);
             setStatus("Streaming…", "streaming");
             break;
-
-        // Each AI chunk — update ONLY the active (latest) card
         case "stream":
-            if (activeCard) {
-                renderInCard(activeCard, message.text);
-            }
+            if (activeCard) renderInCard(activeCard, message.text);
             break;
-
-        // Ctrl+Shift+X was pressed — wipe everything
         case "clear":
             clearAllAnswers();
             setStatus("Listening…", "listening");
             break;
-
         default:
-            console.log(message);
+            console.log("Unknown message:", message);
     }
 };
 
@@ -84,9 +67,12 @@ socket.onmessage = (event) => {
 // ------------------------------
 socket.onclose = () => {
     setStatus("Disconnected", "error");
+    // Optional: auto-reconnect
+    setTimeout(() => location.reload(), 3000);
 };
 
-socket.onerror = () => {
+socket.onerror = (err) => {
+    console.error("WebSocket Error:", err);
     setStatus("Connection Error", "error");
 };
 
@@ -102,25 +88,20 @@ function setStatus(text, cssClass) {
 // HIDE EMPTY STATE
 // ------------------------------
 function hideEmptyState() {
-    if (emptyState) {
-        emptyState.style.display = "none";
-    }
+    if (emptyState) emptyState.style.display = "none";
 }
 
 // ------------------------------
 // SHOW EMPTY STATE
 // ------------------------------
 function showEmptyState() {
-    if (emptyState) {
-        emptyState.style.display = "flex";
-    }
+    if (emptyState) emptyState.style.display = "flex";
 }
 
 // ------------------------------
-// CREATE A NEW ANSWER CARD (appended, old ones stay)
+// CREATE A NEW ANSWER CARD
 // ------------------------------
 function createAnswerCard(source) {
-
     const card = document.createElement("div");
     card.className = "answer-card";
 
@@ -135,77 +116,53 @@ function createAnswerCard(source) {
     card.appendChild(answerText);
     container.appendChild(card);
 
-    // Scroll to the new card
     card.scrollIntoView({ behavior: "smooth", block: "end" });
-
     return card;
 }
 
 // ------------------------------
-// RENDER TEXT INTO A SPECIFIC CARD
-// Strips markdown, keeps it clean and compact
+// RENDER TEXT INTO CARD
 // ------------------------------
 function renderInCard(card, text) {
-
     if (!text) return;
-
     const textEl = card.querySelector(".answer-text");
     if (!textEl) return;
 
-    // Clean up the text — strip markdown formatting for clean display
     const cleaned = stripMarkdown(text);
-
-    // Set text with blinking cursor at end
-    textEl.innerHTML =
-        escapeHtml(cleaned) +
-        `<span class="cursor"></span>`;
-
-    // Auto-scroll to bottom
+    textEl.innerHTML = escapeHtml(cleaned) + `<span class="cursor"></span>`;
     card.scrollIntoView({ behavior: "smooth", block: "end" });
 }
 
 // ------------------------------
-// CLEAR ALL ANSWERS (Ctrl+Shift+X)
+// CLEAR ALL ANSWERS
 // ------------------------------
 function clearAllAnswers() {
-
-    // Remove all answer cards
     const cards = container.querySelectorAll(".answer-card");
     cards.forEach((card) => card.remove());
-
     activeCard = null;
-
-    // Show empty state again
     showEmptyState();
 }
 
 // ------------------------------
-// STRIP MARKDOWN (keep text clean & compact)
+// STRIP MARKDOWN
 // ------------------------------
 function stripMarkdown(text) {
     return text
-        // Remove bold/italic markers
         .replace(/\*\*(.+?)\*\*/g, "$1")
         .replace(/\*(.+?)\*/g, "$1")
         .replace(/__(.+?)__/g, "$1")
         .replace(/_(.+?)_/g, "$1")
-        // Remove headers (## etc.)
         .replace(/^#{1,6}\s+/gm, "")
-        // Remove bullet points
         .replace(/^\s*[-*+]\s+/gm, "• ")
-        // Remove numbered lists prefix
         .replace(/^\s*\d+\.\s+/gm, "")
-        // Remove inline code backticks
         .replace(/`([^`]+)`/g, "$1")
-        // Remove code blocks
         .replace(/```[\s\S]*?```/g, "")
-        // Collapse multiple newlines into one
         .replace(/\n{3,}/g, "\n\n")
         .trim();
 }
 
 // ------------------------------
-// ESCAPE HTML (prevent XSS)
+// ESCAPE HTML
 // ------------------------------
 function escapeHtml(str) {
     return str
@@ -214,6 +171,5 @@ function escapeHtml(str) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;")
-        // Preserve newlines as <br> for display
         .replace(/\n/g, "<br>");
 }
