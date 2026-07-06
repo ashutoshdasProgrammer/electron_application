@@ -193,9 +193,38 @@
             background: transparent;
         }
 
-        ::-webkit-scrollbar-thumb {
-            background: rgba(255,255,255,0.1);
-            border-radius: 10px;
+        /* ---- Code block & Syntax Highlighting ---- */
+        pre {
+            background: #121212;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-left: 3px solid #ef4444;
+            padding: 10px;
+            border-radius: 6px;
+            overflow-x: auto;
+            margin: 8px 0;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 12.5px;
+        }
+
+        pre code {
+            color: #f87171; /* red code */
+            background: transparent;
+            padding: 0;
+            display: block;
+        }
+
+        code {
+            font-family: monospace;
+            background: rgba(239, 68, 68, 0.1);
+            color: #f87171; /* red inline code */
+            padding: 2px 5px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+
+        .code-comment {
+            color: #22c55e !important; /* green comment */
+            font-style: italic;
         }
 
     </style>

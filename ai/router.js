@@ -28,15 +28,6 @@ async function sendToAI(text, onChunk, history, signal) {
     const prompt = buildContextPrompt(text, history);
     console.log("\nINPUT:\n", prompt);
 
-    let res = await processGroup(state.fast, "FAST", prompt, onChunk, signal);
-    if (res) return res;
-
-    res = await processGroup(state.slow, "SLOW", prompt, onChunk, signal);
-    if (res) return res;
-
-    // All cloud models exhausted → fall back to local Ollama
-    console.log("\nAll cloud models exhausted → trying Ollama fallback...\n");
-
     try {
         const ollamaResult = await askOllama(prompt, onChunk, signal);
         if (ollamaResult) return ollamaResult;
@@ -47,7 +38,7 @@ async function sendToAI(text, onChunk, history, signal) {
         console.log("Ollama error:", err.message);
     }
 
-    console.log("\nAll models exhausted → resetting system...\n");
+    console.log("\nOllama failed → resetting system...\n");
     resetAll();
 
     return null;

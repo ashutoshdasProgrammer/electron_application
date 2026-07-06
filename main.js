@@ -185,6 +185,48 @@ function startPythonProcesses() {
     const pythonFile = path.join(__dirname, "python_files", "audio_capture.py");
     pythonProcess = spawn(process.platform === "win32" ? "python" : "python3", [pythonFile]);
 
+    const triggerAI = async () => {
+        if (isProcessingAI) {
+            silenceTimer = setTimeout(triggerAI, 1000);
+            return;
+        }
+
+        const textToSend = currentSentence.trim();
+        if (!textToSend) return;
+
+        activeAbortController = new AbortController();
+        activeQuestion = textToSend;
+        activeBuffer = "";
+        isProcessingAI = true;
+        currentSentence = "";
+
+        console.log("\n[Voice → AI]:", textToSend);
+        sendToMobile({ type: "new-answer", source: "voice" });
+
+        try {
+            const result = await sendToAI(textToSend, (chunk) => {
+                process.stdout.write(chunk);
+                activeBuffer += chunk;
+                sendToMobile({ type: "stream", text: activeBuffer });
+            }, conversationHistory, activeAbortController.signal);
+
+            if (result && activeAbortController && !activeAbortController.signal.aborted) {
+                conversationHistory.push({ question: textToSend, answer: result });
+            }
+        } catch (err) {
+            if (err.message === "Aborted" || activeAbortController?.signal.aborted) {
+                console.log("[Voice] AI request aborted.");
+            } else {
+                console.error("[Voice] AI ERROR:", err); 
+            }
+        } finally {
+            activeAbortController = null;
+            activeQuestion = "";
+            activeBuffer = "";
+            isProcessingAI = false;
+        }
+    };
+
     pythonProcess.stdout.on("data", (data) => {
         stdoutBuffer += data.toString();
         const lines = stdoutBuffer.split("\n");
@@ -196,62 +238,10 @@ function startPythonProcesses() {
 
             console.log("[Whisper]:", clean);
 
-            if (isProcessingAI && activeAbortController) {
-                console.log("[Voice] New sound detected during streaming. Aborting active AI...");
-                activeAbortController.abort();
-                if (activeQuestion && activeBuffer) {
-                    conversationHistory.push({
-                        question: activeQuestion,
-                        answer: activeBuffer + " [interrupted]"
-                    });
-                }
-                activeAbortController = null;
-                activeQuestion = "";
-                activeBuffer = "";
-                isProcessingAI = false;
-            }
-
             currentSentence += " " + clean;
             if (silenceTimer) clearTimeout(silenceTimer);
 
-            silenceTimer = setTimeout(async () => {
-                if (isProcessingAI) return;
-
-                const textToSend = currentSentence.trim();
-                if (!textToSend) return;
-
-                activeAbortController = new AbortController();
-                activeQuestion = textToSend;
-                activeBuffer = "";
-                isProcessingAI = true;
-                currentSentence = "";
-
-                console.log("\n[Voice → AI]:", textToSend);
-                sendToMobile({ type: "new-answer", source: "voice" });
-
-                try {
-                    const result = await sendToAI(textToSend, (chunk) => {
-                        process.stdout.write(chunk);
-                        activeBuffer += chunk;
-                        sendToMobile({ type: "stream", text: activeBuffer });
-                    }, conversationHistory, activeAbortController.signal);
-
-                    if (result && activeAbortController && !activeAbortController.signal.aborted) {
-                        conversationHistory.push({ question: textToSend, answer: result });
-                    }
-                } catch (err) {
-                    if (err.message === "Aborted" || activeAbortController?.signal.aborted) {
-                        console.log("[Voice] AI request aborted by new sound.");
-                    } else {
-                        console.error("[Voice] AI ERROR:", err); 
-                    }
-                } finally {
-                    activeAbortController = null;
-                    activeQuestion = "";
-                    activeBuffer = "";
-                    isProcessingAI = false;
-                }
-            }, silenceDelay);
+            silenceTimer = setTimeout(triggerAI, silenceDelay);
         }
     });
 

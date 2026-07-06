@@ -39,12 +39,21 @@ function buildPrompt(text) {
             "You are a helpful coding assistant.",
             "",
             "The following input contains code. Please respond in this exact order:",
-            "1. **What this code does** — give a brief, clear description of its purpose and behaviour.",
-            "2. **Answer / Explanation** — answer the question or explain the concept in detail.",
+            "1. **What this code does** — give a brief, clear bullet point wise answer with its purpose and behaviour.",
             "",
             "Input:",
             text
         ].join("\n");
+    } else {
+        return ["give the answer in 7 bullet points",
+            "where it is used",
+            "why do we need it",
+            "what work it does",
+            "how it is better than any other thing",
+            "if possible a short example",
+            "advantages of using it",
+            "", text
+        ].join('\n')
     }
 
     // Plain text / voice input — no special structure needed

@@ -110,6 +110,12 @@ function showEmptyState() {
 // CREATE A NEW ANSWER CARD
 // ------------------------------
 function createAnswerCard(source) {
+    // Keep only the last 4 outputs by removing the oldest one if we already have 4
+    const cards = container.querySelectorAll(".answer-card");
+    if (cards.length >= 4) {
+        cards[0].remove();
+    }
+
     const card = document.createElement("div");
     card.className = "answer-card";
 
@@ -123,8 +129,6 @@ function createAnswerCard(source) {
     card.appendChild(sourceTag);
     card.appendChild(answerText);
     container.appendChild(card);
-
-    card.scrollIntoView({ behavior: "smooth", block: "end" });
     return card;
 }
 
@@ -136,9 +140,8 @@ function renderInCard(card, text) {
     const textEl = card.querySelector(".answer-text");
     if (!textEl) return;
 
-    const cleaned = stripMarkdown(text);
-    textEl.innerHTML = escapeHtml(cleaned) + `<span class="cursor"></span>`;
-    card.scrollIntoView({ behavior: "smooth", block: "end" });
+    const html = markdownToHtml(text);
+    textEl.innerHTML = html + `<span class="cursor"></span>`;
 }
 
 // ------------------------------
@@ -152,21 +155,55 @@ function clearAllAnswers() {
 }
 
 // ------------------------------
-// STRIP MARKDOWN
+// HIGHLIGHT CODE
 // ------------------------------
-function stripMarkdown(text) {
-    return text
-        .replace(/\*\*(.+?)\*\*/g, "$1")
-        .replace(/\*(.+?)\*/g, "$1")
-        .replace(/__(.+?)__/g, "$1")
-        .replace(/_(.+?)_/g, "$1")
-        .replace(/^#{1,6}\s+/gm, "")
-        .replace(/^\s*[-*+]\s+/gm, "• ")
-        .replace(/^\s*\d+\.\s+/gm, "")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/```[\s\S]*?```/g, "")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+function highlightCode(code) {
+    let trimmed = code.trim();
+    const lines = trimmed.split("\n");
+    if (lines.length > 0 && /^[a-zA-Z0-9_-]+$/.test(lines[0].trim()) && !lines[0].includes(" ") && lines[0].trim() !== "is" && lines[0].trim() !== "in") {
+        trimmed = lines.slice(1).join("\n");
+    }
+
+    let escaped = escapeHtml(trimmed);
+
+    // Color Comments:
+    // 1. Multi-line comments /* ... */
+    escaped = escaped.replace(/(\/\*[\s\S]*?\*\/)/g, '<span class="code-comment">$1</span>');
+    // 2. Single-line comments // (avoiding http:// or https://)
+    escaped = escaped.replace(/(?<!:|https|http)(\/\/[^\n]*)/g, '<span class="code-comment">$1</span>');
+    // 3. Script comments #
+    escaped = escaped.replace(/(#[^\n]*)/g, '<span class="code-comment">$1</span>');
+
+    return escaped;
+}
+
+// ------------------------------
+// MARKDOWN TO HTML
+// ------------------------------
+function markdownToHtml(text) {
+    const codeBlocks = [];
+    let placeholderText = text.replace(/```([\s\S]*?)```/g, (match, code) => {
+        const id = `__CODE_BLOCK_${codeBlocks.length}__`;
+        codeBlocks.push(code);
+        return id;
+    });
+
+    let html = escapeHtml(placeholderText).replace(/\n/g, "<br>");
+
+    html = html
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*(.+?)\*/g, "<em>$1</em>")
+        .replace(/__(.+?)__/g, "<strong>$1</strong>")
+        .replace(/_(.+?)_/g, "<em>$1</em>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+    html = html.replace(/__CODE_BLOCK_(\d+)__/g, (match, index) => {
+        const code = codeBlocks[parseInt(index, 10)];
+        const highlighted = highlightCode(code);
+        return `<pre><code>${highlighted}</code></pre>`;
+    });
+
+    return html;
 }
 
 // ------------------------------
@@ -178,6 +215,5 @@ function escapeHtml(str) {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;")
-        .replace(/\n/g, "<br>");
+        .replace(/'/g, "&#039;");
 }
