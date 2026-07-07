@@ -36,22 +36,15 @@ function buildPrompt(text) {
 
     if (looksLikeCode(text)) {
         return [
-            "You are a helpful coding assistant.",
-            "",
-            "The following input contains code. Please respond in this exact order:",
-            "1. **What this code does** — give a brief, clear bullet point wise answer with its purpose and behaviour.",
-            "",
-            "Input:",
+            '- Explain its purpose.',
+            '- Report compilation / runtime errors.',
+            '- Predict the output if valid.',
+            '- Return corrected code.',
             text
         ].join("\n");
     } else {
-        return ["give the answer in 7 bullet points",
-            "where it is used",
-            "why do we need it",
-            "what work it does",
-            "how it is better than any other thing",
-            "if possible a short example",
-            "advantages of using it",
+        return [
+            "",
             "", text
         ].join('\n')
     }
